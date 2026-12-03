@@ -36,6 +36,8 @@
 
       // Keep track of which syncs have been initiated
       this.syncInitiated = {};
+      this.syncInProgress = false;
+      this.syncFailed = false;
 
       // Declare jsTree options
       this.options = {
@@ -52,7 +54,12 @@
           open_timeout: 0,
           drag_selection: false,
           is_draggable: (nodes) => {
-            return this.dndEnabled && nodes[0].parent !== "#";
+            return (
+              this.dndEnabled &&
+              !this.syncInProgress &&
+              !this.syncFailed &&
+              nodes[0].parent !== "#"
+            );
           },
         },
         core: {
@@ -113,6 +120,8 @@
             return (
               operation === "create_node" ||
               (operation === "move_node" &&
+                !this.syncInProgress &&
+                !this.syncFailed &&
                 (more.core ||
                   (more.dnd &&
                     node.parent === more.ref.parent &&
@@ -391,41 +400,64 @@
       if (
         parent != "#" &&
         document.cookie.indexOf("atom_authenticated=1") != -1 &&
+        !this.syncInProgress &&
+        !this.syncFailed &&
         !(parent in this.syncInitiated) &&
+        parentNode &&
         "href" in parentNode.a_attr
       ) {
         this.syncInitiated[parent] = true;
-        this.commandNodeAndChildren(this.$fwTreeView, parent, "disable_node");
+        this.syncInProgress = true;
+
+        const tree = this.$fwTreeView.jstree(true);
+        // Restore only nodes disabled by this request, not pre-existing locks.
+        const disabledNodes = [parent, ...tree.get_node(parent).children].filter(
+          (id) => !tree.get_node(id).state.disabled
+        );
+        disabledNodes.forEach((id) => tree.disable_node(id));
+        let refresh = false;
 
         let url =
           parentNode.a_attr.href + "/informationobject/fullWidthTreeViewSync";
 
         $.ajax({
           url: url,
-          type: 'GET',
-          dataType: 'json',
+          type: "GET",
+          dataType: "json",
+          // A browser timeout does not guarantee that server-side repair stops.
+          // Restore browsing, but require a page reload before any new sync/move.
+          timeout: 30000,
           success: (response) => {
-            if ("repair_successful" in response && response["repair_successful"] === true) {
-              // Refresh parent's child nodes if a repair was needed and was successful
-              this.$fwTreeView.jstree("refresh_node", parent);
-            } else if ("repair_successful" in response && response["repair_successful"] === false) {
-              // Allow for syncing to be attempted again if a repair was needed, but failed
-              delete this.syncInitiated[parent];
+            if (
+              !response ||
+              typeof response.checked !== "boolean" ||
+              ("repair_successful" in response &&
+                response.repair_successful !== true)
+            ) {
+              this.showSyncFailure();
+              return;
             }
-
-            this.commandNodeAndChildren(this.$fwTreeView, parent, "enable_node");
+            refresh = response.repair_successful === true;
           },
-          error: (response) => {
-            console.error(response);
-          }
+          error: () => this.showSyncFailure(),
+          complete: () => {
+            disabledNodes.forEach((id) => {
+              if (tree.get_node(id)) tree.enable_node(id);
+            });
+            this.syncInProgress = false;
+            if (refresh && tree.get_node(parent)) tree.refresh_node(parent);
+          },
         });
       }
     };
 
-    commandNodeAndChildren = ($fwTreeView, id, command) => {
-      let parent = $fwTreeView.jstree().get_node(id);
-      $fwTreeView.jstree(command, id);
-      parent.children.forEach((child) => $fwTreeView.jstree(command, child));
+    showSyncFailure = () => {
+      if (this.syncFailed) return;
+      this.syncFailed = true;
+      const message =
+        this.$treeViewConfig.data("sync-error-text") ||
+        "The hierarchy check could not be completed. You can continue browsing, but moving records is disabled. Reload the page to try again.";
+      this.showAlert($("<span>").text(message), "alert-warning");
     };
   }
 

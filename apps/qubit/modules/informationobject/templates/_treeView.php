@@ -134,6 +134,7 @@ if (!QubitAcl::check($readableCollectionRoot, 'read')) {
         data-opened-text="<?php echo sfConfig::get('app_ui_label_fullTreeviewCollapseOpenedButtonText'); ?>"
         data-closed-text="<?php echo sfConfig::get('app_ui_label_fullTreeviewCollapseClosedButtonText'); ?>"
         data-items-per-page="<?php echo $itemsPerPage; ?>"
+        data-sync-error-text="<?php echo __('The hierarchy check could not be completed. You can continue browsing, but moving records is disabled. Reload the page to try again.'); ?>"
         data-enable-dnd="<?php echo $sf_user->isAuthenticated() ? 'yes' : 'no'; ?>">
       </span>
     </div>
